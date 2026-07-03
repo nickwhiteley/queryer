@@ -1,0 +1,2 @@
+How to answer:
+- deleted_at != NULL signifies a soft delete and the item considered the same as a delete by the owning application. Most requests for data will want the clause WHERE deleted_at IS NULL.

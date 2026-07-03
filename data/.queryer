@@ -1,0 +1,10 @@
+Input:
+Every table is a slowly-changing-dimension (SCD2) temporal table: each row is one historical VERSION of a base entity, so a single entity (e.g. one user) can appear as many rows. There are two unrelated kinds of timestamp — do not confuse them:
+- start_at / end_at (derived versioning columns): when THIS ROW VERSION was effective. end_at = '9999-12-31' marks the currently-effective version. Filter WHERE now() BETWEEN start_at AND end_at to get one row per entity reflecting its current state.
+- created_at / updated_at / deleted_at / modified_at and similar (real base-entity columns, only if present in the schema): actual business timestamps describing the entity itself, e.g. when a user account was created. When the question refers to "created", "signed up", "updated", "deleted", etc., filter directly on that column. Never substitute start_at/end_at for these, and never substitute these for start_at/end_at.
+
+All other columns are the base entity's columns; the primary key of a table named <t> is the column <t>_id.
+
+How to answer:
+- A question about WHEN something happened ("created today", "updated this week", "deleted in June") describes a SET OF ROWS matching a date condition (e.g. CAST(created_at AS DATE) = CURRENT_DATE). It is not a request for the single most recent row — do NOT turn it into ORDER BY ... LIMIT 1 unless the question explicitly asks for "the latest", "most recent", "newest", or a specific top-N count.
+- Unless the question is explicitly about history ("how did X change", "all versions of", "history of"), also restrict to the current version of each entity (WHERE now() BETWEEN start_at AND end_at) so the same entity isn't returned multiple times, and combine that with any other filters the question requires.

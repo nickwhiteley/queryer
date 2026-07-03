@@ -1,0 +1,25 @@
+This is a web application to query DuckDB data.
+It runs locally so need no authentication for now.  
+It uses Go 26 for the coding.
+An env var (using .env) has the path to the data files.  At startup the application will need to initialise the DuckDB instance based on these data files.
+Data files are scoped in folders for each application.
+The first screen allows users to list tables with the option to open a table.
+It also shows a SQL query box
+It also has a natural language query box.
+The warehouse tables all follow a similar pattern.  They are from application shadow logs.  This means they have a copy of each row as it changes, a new row is added for every change to the base table.  modified_at is appended to the row.  The base table is the same name as the shadow log table but without the _log suffix.
+A query like this: "CREATE TABLE test_app.user_org AS
+SELECT *,
+modified_at  AS start_at,
+COALESCE(
+   LAG(modified_at , 1) OVER (
+       PARTITION BY user_org_id
+       ORDER BY modified_at DESC
+   )
+, CAST('9999-12-31' as timestamp)) AS end_at
+FROM read_csv('./test_app/user_org-*');"
+allows a user to query using a relatively friendly SELECT * FROM test_app.user_org WHERE now() BETWEEN start_at and end_at.
+The SQL query box would just run the query against the DuckDB instance.  Similarly, the open table has the option to get current which  runs a query like "SELECT * FROM test_app.user_org WHERE now() BETWEEN start_at and end_at" or to get all which gets all versions of rows.
+The natural language query will send the schema as well as the text query to an AI agent to build the SQL. This page has some implementation ideas: https://platform.claude.com/cookbook/capabilities-text-to-sql-guide
+Results for each are presented in a nice looking, searchable, sorted table. Paginate at 200 rows.
+If a table has no modofied_at column assume it has continually appended facts so does not need to temporal table. It can then be loaded as-is.
+Allow AI prompts to be steered by schema and implementation config files as well as the application level prompt.

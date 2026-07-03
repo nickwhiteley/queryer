@@ -1,0 +1,177 @@
+package web
+
+import (
+	"fmt"
+	"net/url"
+	"time"
+
+	"queryer/internal/model"
+)
+
+templ Page(d PageData) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+				<title>Queryer</title>
+			<script src="/static/htmx.min.js"></script>
+			<link rel="stylesheet" href="/static/style.css"/>
+		</head>
+		<body>
+			<header class="topbar">
+				<h1>Queryer</h1>
+				<span class="loaded">Loaded { d.LoadedAt.Format(time.RFC3339) }</span>
+				<a class="btn" href="/reload">Reload</a>
+			</header>
+			<main class="layout">
+				<nav class="sidebar">
+					<label class="picker">App
+						<select name="app" hx-get="/tables" hx-include="this" hx-target="#table-list" hx-trigger="change" disabled?={ len(d.Apps) == 0 }>
+							for _, a := range d.Apps {
+								<option value={ a.Name } selected?={ a.Name == d.ActiveApp }>{ a.Name }</option>
+							}
+						</select>
+					</label>
+					<div id="table-list">
+						@TableList(d.ActiveApp, d.Tables)
+					</div>
+				</nav>
+				<section class="content">
+					<div class="query-boxes">
+						@QueryBoxes(d)
+					</div>
+					<div id="results">
+						<p class="hint">Open a table or run a query to see results.</p>
+					</div>
+				</section>
+			</main>
+		</body>
+	</html>
+}
+
+templ TableList(app string, tables []model.TableInfo) {
+	if len(tables) == 0 {
+		<p class="muted">No tables.</p>
+	} else {
+		<ul class="tables">
+			for _, t := range tables {
+				<li>
+					<a hx-get={ tableListHref(app, t) } hx-target="#results">
+						<span class="tname">{ t.Name }</span>
+						<span class="tcount">{ tableCountLabel(t) }</span>
+					</a>
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ QueryBoxes(d PageData) {
+	<form class="box" id="sql-form" hx-post={ fmt.Sprintf("/apps/%s/sql", url.PathEscape(d.ActiveApp)) } hx-target="#results" hx-disabled-elt="button">
+		<label for="sql">SQL <span class="muted">(schema: { d.ActiveApp })</span></label>
+		<textarea id="sql" name="sql" rows="6" placeholder="SELECT * FROM user_org WHERE now() BETWEEN start_at AND end_at" disabled?={ d.ActiveApp == "" }></textarea>
+		<button type="submit" disabled?={ d.ActiveApp == "" }>Run SQL</button>
+	</form>
+	<form class="box" hx-post={ fmt.Sprintf("/apps/%s/nl", url.PathEscape(d.ActiveApp)) } hx-target="#results" hx-disabled-elt="button">
+		<label for="question">Natural language</label>
+		<input id="question" name="question" type="text" placeholder="e.g. show current users in the sales org" disabled?={ !d.AIConfigured || d.ActiveApp == "" }/>
+		<button type="submit" disabled?={ !d.AIConfigured || d.ActiveApp == "" }>Ask</button>
+		if !d.AIConfigured {
+			<span class="muted">AI not configured (set AI_BASE_URL / AI_MODEL / AI_API_KEY)</span>
+		}
+	</form>
+}
+
+templ Results(v ResultView) {
+	<div class="results">
+		<div class="results-header">
+			if v.Mode == "table" && v.Temporal {
+				<strong>{ v.Entity }</strong>
+				<span class="toggle">
+					<a hx-get={ fmt.Sprintf("/apps/%s/tables/%s?view=current", url.PathEscape(v.App), url.PathEscape(v.Entity)) } hx-target="#results" class={ toggleClass(v.View, "current") }>Current</a>
+					<a hx-get={ fmt.Sprintf("/apps/%s/tables/%s?view=all", url.PathEscape(v.App), url.PathEscape(v.Entity)) } hx-target="#results" class={ toggleClass(v.View, "all") }>All</a>
+				</span>
+			} else if v.Mode == "table" {
+				<strong>{ v.Entity }</strong>
+			} else if v.GeneratedSQL != "" {
+				<strong>Natural language query</strong>
+			} else {
+				<strong>SQL query</strong>
+			}
+		</div>
+		if v.GeneratedSQL != "" {
+			<details class="gensql" open>
+				<summary>Generated SQL (editable — paste into the SQL box to refine)</summary>
+				<pre>{ v.GeneratedSQL }</pre>
+			</details>
+		}
+		if v.Error != "" {
+			<div class="error">{ v.Error }</div>
+		} else {
+			@ResultsGrid(v)
+		}
+	</div>
+}
+
+templ ResultsGrid(v ResultView) {
+	<form id="res-ctx" hx-get={ fmt.Sprintf("/apps/%s/results", url.PathEscape(v.App)) } hx-target="#results" hx-trigger="submit">
+		<input type="hidden" name="mode" value={ v.Mode }/>
+		if v.Mode == "table" {
+			<input type="hidden" name="entity" value={ v.Entity }/>
+			<input type="hidden" name="view" value={ v.View }/>
+		} else {
+			<input type="hidden" name="sql" value={ v.SQL }/>
+		}
+		<input class="search" type="text" name="search" placeholder="Search rows…" value={ v.Result.Search }/>
+	</form>
+	<div class="grid-wrap">
+		<table>
+			<thead>
+				<tr>
+					for _, c := range displayColumns(v) {
+						<th>
+							<a hx-get={ resultsSortURL(v, c.Name, nextDir(c.Name, v.Result.SortCol, v.Result.SortDir)) } hx-include="#res-ctx" hx-target="#results">
+								{ c.Name }{ sortArrow(c.Name, v.Result.SortCol, v.Result.SortDir) }
+							</a>
+						</th>
+					}
+				</tr>
+			</thead>
+			<tbody>
+				if !v.Result.HasRows() {
+					<tr><td class="muted">No rows.</td></tr>
+				} else {
+					for _, row := range v.Result.Rows {
+						<tr>
+							for _, cell := range displayCells(v, row) {
+								<td>{ formatCell(cell) }</td>
+							}
+						</tr>
+					}
+				}
+			</tbody>
+		</table>
+	</div>
+	@Pager(v)
+}
+
+templ Pager(v ResultView) {
+	<div class="pager">
+		<span class="count">
+			if v.Result.Total == 0 {
+				{ "0 of 0 rows" }
+			} else {
+				{ fmt.Sprintf("Showing %d–%d of %d", v.Result.Offset+1, minInt(v.Result.Offset+len(v.Result.Rows), int(v.Result.Total)), v.Result.Total) }
+			}
+		</span>
+		<span class="nav">
+			if v.Result.Offset > 0 {
+				<a hx-get={ resultsPageURL(v, v.Result.Offset/v.Result.PageSize) } hx-include="#res-ctx" hx-target="#results">← Prev</a>
+			}
+			if hasMore(v.Result.Total, v.Result.Offset, v.Result.PageSize) {
+				<a hx-get={ resultsPageURL(v, v.Result.Offset/v.Result.PageSize+2) } hx-include="#res-ctx" hx-target="#results">Next →</a>
+			}
+		</span>
+	</div>
+}
